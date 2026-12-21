@@ -1,4 +1,4 @@
-# EagleEye
+# EagleEye (Screen Vision MCP) [MACOS]
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Platform: macOS 14+](https://img.shields.io/badge/Platform-macOS%2014%2B-lightgrey.svg)](#requirements)
