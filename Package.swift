@@ -17,6 +17,7 @@ let package = Package(
             path: "Sources/EagleEyeCore",
             linkerSettings: [
                 .linkedFramework("AppKit"),
+                .linkedFramework("ApplicationServices"),
                 .linkedFramework("CoreGraphics"),
                 .linkedFramework("ImageIO"),
                 .linkedFramework("Network"),

@@ -19,7 +19,9 @@ Everything runs **100% locally** on `127.0.0.1` with zero cloud dependencies and
 ## Features
 
 - **Native macOS Menu Bar App** (`EagleEye.app`, built with SwiftUI, AppKit, `ScreenCaptureKit`, and `Vision`).
-- **Explicit Region Selection**: interactive drag-to-select overlay across multiple displays (`Esc` to cancel) — agents only see the region you choose.
+- **Explicit Region or Window Selection**:
+  - **Drag-to-select region** overlay across multiple displays (`Esc` to cancel)
+  - **Occluded-safe window capture** (`Select Window…` / `list_windows` / `set_window`): uses `SCContentFilter(desktopIndependentWindow:)` so captures keep working **even when the target window is covered by other windows**
 - **Two Capture Modes**:
   - **On-demand snapshots** (`capture_region`)
   - **Continuous rolling ring-buffer recording** (`start_recording` / `stop_recording` / `get_recorded_frames`) with visual change detection (`change_ratio`).
@@ -79,8 +81,9 @@ open dist/EagleEye.app
 Click the **eye icon** in the macOS menu bar:
 
 1. Click **Grant…** to allow **Screen Recording** permission in *System Settings → Privacy & Security → Screen Recording*.
-2. Click **Select Region…** and drag over the area of your screen you want AI agents to observe (`Esc` to cancel).
-3. *(Optional)* Start the rolling ring buffer if you want continuous background capture of that region.
+2. *(Optional, for mouse & keyboard control)* Click **Grant…** next to **Accessibility** in *System Settings → Privacy & Security → Accessibility*. You can toggle **Allow Mouse & Keyboard Control** on/off anytime from the menu bar.
+3. Click **Select Region…** and drag over the area of your screen you want AI agents to observe (`Esc` to cancel).
+4. *(Optional)* Start the rolling ring buffer if you want continuous background capture of that region.
 
 ---
 
@@ -136,12 +139,16 @@ Supported protocol versions: `2025-03-26`, `2024-11-05`.
 | --- | --- |
 | `get_status` | Permission state, selected region, recording state, displays, and MCP endpoint |
 | `list_displays` | Connected displays with `display_id`, bounds, pixel dimensions, and scale factor |
+| `list_windows` | Open application windows (`window_id`, `title`, `app_name`, `bounds`, `is_on_screen`) with optional `app_filter`, `on_screen_only`, `include_untitled` |
+| `set_window` | Select a specific window by `window_id` for occluded-safe capture (works even when covered by other windows) |
 | `set_region` | Programmatically set the capture region (`x`, `y`, `width`, `height`, optional `display_id`) |
-| `capture_region` | On-demand capture returning metadata (OCR) + optional image (`include_image`, `image_format`, `include_ocr`, `include_ocr_blocks`, `languages`, `store_in_buffer`, optional `region`) |
+| `capture_region` | On-demand capture of the active region or window (or one-off `window_id` / `region` override), returning metadata (OCR) + optional image |
 | `start_recording` | Start rolling ring-buffer recording (`fps` 0.1–5.0, `max_frames` 1–300, `run_ocr`, `languages`) |
 | `stop_recording` | Stop recording and return session summary (`duration_seconds`, `recording_state`) |
 | `get_recorded_frames` | Query buffered frames (`limit`, `since_capture_id`, `only_changed`, `include_images`, `image_format`, `include_ocr_blocks`) |
 | `clear_buffer` | Clear all frames stored in the rolling ring buffer |
+| `mouse_action` | Send mouse actions (`move`, `click`, `double_click`, `right_click`, `middle_click`, `mouse_down`, `mouse_up`, `drag`, `scroll`) with `coordinate_space` (`region`, `normalized`, `pixel`, `screen`), optional `modifiers`, `clicks`, and `restore_position` |
+| `keyboard_action` | Send keyboard actions (`type` Unicode text, `key`, `hotkey` like `cmd+shift+p`, `key_down`, `key_up`) with optional `modifiers`, `delay_ms`, and `repeat` |
 
 ### Resources
 

@@ -28,5 +28,7 @@
     <true/>
     <key>NSScreenCaptureUsageDescription</key>
     <string>EagleEye needs Screen Recording permission to capture a selected screen region and share OCR metadata (and optional images) with local AI agents via MCP.</string>
+    <key>NSAccessibilityUsageDescription</key>
+    <string>EagleEye needs Accessibility permission to send click, drag, move, and scroll mouse actions requested by local AI agents via MCP.</string>
 </dict>
 </plist>

@@ -146,6 +146,29 @@ public final class MCPToolHandler: Sendable {
                 let displays = try await controller.listDisplays()
                 return okText(jsonString(["displays": displays]))
 
+            case "list_windows":
+                let onScreenOnly = arguments["on_screen_only"]?.boolValue ?? true
+                let includeUntitled = arguments["include_untitled"]?.boolValue ?? false
+                let appFilter = arguments["app_filter"]?.stringValue
+                let windows = try await controller.listWindows(
+                    onScreenOnly: onScreenOnly,
+                    includeUntitled: includeUntitled,
+                    appFilter: appFilter
+                )
+                return okText(jsonString(["windows": windows]))
+
+            case "set_window":
+                guard let winIDInt = arguments["window_id"]?.intValue, winIDInt > 0 else {
+                    throw EagleEyeError.invalidArgument("window_id is required and must be a positive integer.")
+                }
+                let winID = UInt32(winIDInt)
+                let windows = try await controller.listWindows(onScreenOnly: false, includeUntitled: true)
+                guard let target = windows.first(where: { $0.windowID == winID }) else {
+                    throw EagleEyeError.windowNotFound(winID)
+                }
+                await controller.setWindow(target)
+                return okText(jsonString(["selected_window": target]))
+
             case "set_region":
                 guard let x = arguments["x"]?.doubleValue,
                       let y = arguments["y"]?.doubleValue,
@@ -174,6 +197,8 @@ public final class MCPToolHandler: Sendable {
                 let languages = arguments["languages"]?.arrayValue?.compactMap(\.stringValue) ?? ["en-US"]
                 let storeInBuffer = arguments["store_in_buffer"]?.boolValue ?? true
 
+                let overrideWindowID = arguments["window_id"]?.intValue.flatMap { $0 > 0 ? UInt32($0) : nil }
+
                 var overrideRegion: CaptureRegion? = nil
                 if let regObj = arguments["region"]?.objectValue,
                    let x = regObj["x"]?.doubleValue,
@@ -194,6 +219,7 @@ public final class MCPToolHandler: Sendable {
 
                 let frame = try await controller.captureOnce(
                     overrideRegion: overrideRegion,
+                    overrideWindowID: overrideWindowID,
                     runOCR: includeOCR,
                     languages: languages,
                     storeInBuffer: storeInBuffer,
@@ -260,6 +286,69 @@ public final class MCPToolHandler: Sendable {
                     "recording_state": try JSONValue.fromEncodable(state)
                 ])
                 return okText(payload.toPrettyJSONString())
+
+            case "mouse_action":
+                guard let actionStr = arguments["action"]?.stringValue,
+                      let action = MouseActionType(rawValue: actionStr.lowercased()) else {
+                    throw EagleEyeError.invalidArgument(
+                        "action is required and must be one of: \(MouseActionType.allCases.map(\.rawValue).joined(separator: ", "))."
+                    )
+                }
+                let spaceStr = arguments["coordinate_space"]?.stringValue?.lowercased() ?? "region"
+                guard let space = MouseCoordinateSpace(rawValue: spaceStr) else {
+                    throw EagleEyeError.invalidArgument("coordinate_space must be one of: region, normalized, pixel, screen.")
+                }
+                let buttonStr = arguments["button"]?.stringValue?.lowercased() ?? "left"
+                guard let button = MouseButtonType(rawValue: buttonStr) else {
+                    throw EagleEyeError.invalidArgument("button must be one of: left, right, center.")
+                }
+                let modifiers: [MouseModifier] = (arguments["modifiers"]?.arrayValue ?? []).compactMap {
+                    guard let s = $0.stringValue?.lowercased() else { return nil }
+                    return MouseModifier(rawValue: s)
+                }
+
+                let req = MouseActionRequest(
+                    action: action,
+                    x: arguments["x"]?.doubleValue,
+                    y: arguments["y"]?.doubleValue,
+                    toX: arguments["to_x"]?.doubleValue,
+                    toY: arguments["to_y"]?.doubleValue,
+                    coordinateSpace: space,
+                    button: button,
+                    clicks: arguments["clicks"]?.intValue ?? 1,
+                    deltaX: arguments["delta_x"]?.doubleValue ?? 0,
+                    deltaY: arguments["delta_y"]?.doubleValue ?? 0,
+                    scrollUnit: arguments["scroll_unit"]?.stringValue ?? "line",
+                    steps: arguments["steps"]?.intValue ?? 10,
+                    durationMs: arguments["duration_ms"]?.intValue ?? 150,
+                    modifiers: modifiers,
+                    restorePosition: arguments["restore_position"]?.boolValue ?? false
+                )
+
+                let result = try await controller.performMouseAction(req)
+                return okText(jsonString(result))
+
+            case "keyboard_action":
+                guard let actionStr = arguments["action"]?.stringValue,
+                      let action = KeyboardActionType(rawValue: actionStr.lowercased()) else {
+                    throw EagleEyeError.invalidArgument(
+                        "action is required and must be one of: \(KeyboardActionType.allCases.map(\.rawValue).joined(separator: ", "))."
+                    )
+                }
+                let modifiers: [MouseModifier] = (arguments["modifiers"]?.arrayValue ?? []).compactMap {
+                    guard let s = $0.stringValue else { return nil }
+                    return KeyboardControlService.parseModifier(s)
+                }
+                let req = KeyboardActionRequest(
+                    action: action,
+                    text: arguments["text"]?.stringValue,
+                    key: arguments["key"]?.stringValue,
+                    modifiers: modifiers,
+                    delayMs: arguments["delay_ms"]?.intValue ?? 0,
+                    repeatCount: arguments["repeat"]?.intValue ?? 1
+                )
+                let result = try await controller.performKeyboardAction(req)
+                return okText(jsonString(result))
 
             default:
                 return errorResult("Unknown tool: \(name)")
@@ -418,6 +507,29 @@ public final class MCPToolHandler: Sendable {
                 ])
             ]),
             .object([
+                "name": .string("list_windows"),
+                "description": .string("List open application windows (window_id, title, app_name, bounds, is_on_screen) so you can capture a specific window even when covered by other windows."),
+                "inputSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "on_screen_only": .object(["type": .string("boolean"), "default": .bool(true), "description": .string("Set false to include windows on other Spaces or hidden.")]),
+                        "include_untitled": .object(["type": .string("boolean"), "default": .bool(false), "description": .string("Include windows with empty titles.")]),
+                        "app_filter": .object(["type": .string("string"), "description": .string("Optional case-insensitive filter matching app name, bundle ID, or window title.")])
+                    ])
+                ])
+            ]),
+            .object([
+                "name": .string("set_window"),
+                "description": .string("Select a specific window for occluded-safe capture via ScreenCaptureKit. Works even when covered by other windows."),
+                "inputSchema": .object([
+                    "type": .string("object"),
+                    "required": .array([.string("window_id")]),
+                    "properties": .object([
+                        "window_id": .object(["type": .string("integer"), "description": .string("Window ID from list_windows.")])
+                    ])
+                ])
+            ]),
+            .object([
                 "name": .string("set_region"),
                 "description": .string("Set the screen region to observe (in display-local point coordinates). Users can also select a region visually from the EagleEye menu bar app."),
                 "inputSchema": .object([
@@ -444,6 +556,7 @@ public final class MCPToolHandler: Sendable {
                         "include_ocr_blocks": .object(["type": .string("boolean"), "default": .bool(false), "description": .string("Include per-line OCR bounding boxes and confidences in metadata.")]),
                         "languages": .object(["type": .string("array"), "items": .object(["type": .string("string")]), "description": .string("Optional BCP-47 OCR language hints (default: ['en-US']).")]),
                         "store_in_buffer": .object(["type": .string("boolean"), "default": .bool(true), "description": .string("Append this capture to the rolling ring buffer.")]),
+                        "window_id": .object(["type": .string("integer"), "description": .string("Optional one-off window_id override (works even if covered by other windows).")]),
                         "region": .object([
                             "type": .string("object"),
                             "description": .string("Optional one-off region override."),
@@ -500,6 +613,76 @@ public final class MCPToolHandler: Sendable {
                 "inputSchema": .object([
                     "type": .string("object"),
                     "properties": .object([:])
+                ])
+            ]),
+            .object([
+                "name": .string("mouse_action"),
+                "description": .string("Send mouse actions (move, click, double_click, right_click, middle_click, mouse_down, mouse_up, drag, scroll). Requires macOS Accessibility permission and 'Allow Mouse Control' enabled in EagleEye. Defaults to coordinates relative to the selected region's top-left corner."),
+                "inputSchema": .object([
+                    "type": .string("object"),
+                    "required": .array([.string("action")]),
+                    "properties": .object([
+                        "action": .object([
+                            "type": .string("string"),
+                            "enum": .array(MouseActionType.allCases.map { .string($0.rawValue) }),
+                            "description": .string("Mouse action to perform.")
+                        ]),
+                        "x": .object(["type": .string("number"), "description": .string("X coordinate (required except for scroll at current cursor).")]),
+                        "y": .object(["type": .string("number"), "description": .string("Y coordinate (required except for scroll at current cursor).")]),
+                        "to_x": .object(["type": .string("number"), "description": .string("Target X coordinate for drag.")]),
+                        "to_y": .object(["type": .string("number"), "description": .string("Target Y coordinate for drag.")]),
+                        "coordinate_space": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("region"), .string("normalized"), .string("pixel"), .string("screen")]),
+                            "default": .string("region"),
+                            "description": .string("Coordinate frame: region (points in selected region), normalized (0..1), pixel (image pixels), or screen (global Quartz points).")
+                        ]),
+                        "button": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("left"), .string("right"), .string("center")]),
+                            "default": .string("left")
+                        ]),
+                        "clicks": .object(["type": .string("integer"), "default": .integer(1), "description": .string("Click count for click action (1-3).")]),
+                        "delta_x": .object(["type": .string("number"), "default": .number(0), "description": .string("Horizontal scroll amount.")]),
+                        "delta_y": .object(["type": .string("number"), "default": .number(0), "description": .string("Vertical scroll amount (negative scrolls down).")]),
+                        "scroll_unit": .object([
+                            "type": .string("string"),
+                            "enum": .array([.string("line"), .string("pixel")]),
+                            "default": .string("line")
+                        ]),
+                        "steps": .object(["type": .string("integer"), "default": .integer(10), "description": .string("Intermediate drag steps (1-60).")]),
+                        "duration_ms": .object(["type": .string("integer"), "default": .integer(150), "description": .string("Drag duration in milliseconds (0-5000).")]),
+                        "modifiers": .object([
+                            "type": .string("array"),
+                            "items": .object(["type": .string("string"), "enum": .array([.string("command"), .string("shift"), .string("option"), .string("control")])]),
+                            "description": .string("Optional modifier keys held during the mouse action.")
+                        ]),
+                        "restore_position": .object(["type": .string("boolean"), "default": .bool(false), "description": .string("Restore cursor to its previous position after the action.")])
+                    ])
+                ])
+            ]),
+            .object([
+                "name": .string("keyboard_action"),
+                "description": .string("Send keyboard actions (type Unicode text, press named keys, hotkeys like 'cmd+shift+p', key_down, key_up). Requires macOS Accessibility permission and input control enabled in EagleEye."),
+                "inputSchema": .object([
+                    "type": .string("object"),
+                    "required": .array([.string("action")]),
+                    "properties": .object([
+                        "action": .object([
+                            "type": .string("string"),
+                            "enum": .array(KeyboardActionType.allCases.map { .string($0.rawValue) }),
+                            "description": .string("Keyboard action to perform.")
+                        ]),
+                        "text": .object(["type": .string("string"), "description": .string("Text to type for action 'type' (supports Unicode).")]),
+                        "key": .object(["type": .string("string"), "description": .string("Key name (e.g. return, tab, escape, space, delete, left, up, f5, a) or combo (e.g. cmd+c, cmd+shift+p).")]),
+                        "modifiers": .object([
+                            "type": .string("array"),
+                            "items": .object(["type": .string("string"), "enum": .array([.string("command"), .string("shift"), .string("option"), .string("control")])]),
+                            "description": .string("Optional modifier keys held during key/hotkey actions.")
+                        ]),
+                        "delay_ms": .object(["type": .string("integer"), "default": .integer(0), "description": .string("Optional delay in milliseconds between characters/repeats (0-500).")]),
+                        "repeat": .object(["type": .string("integer"), "default": .integer(1), "description": .string("Repeat count for key/hotkey actions (1-50).")])
+                    ])
                 ])
             ])
         ]

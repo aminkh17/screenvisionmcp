@@ -102,6 +102,57 @@ public struct DisplayInfo: Codable, Equatable, Sendable {
     }
 }
 
+public struct WindowInfo: Codable, Equatable, Identifiable, Sendable {
+    public var windowID: UInt32
+    public var title: String
+    public var appName: String
+    public var bundleIdentifier: String?
+    public var pid: Int32
+    public var bounds: ScreenRect
+    public var isOnScreen: Bool
+    public var layer: Int
+
+    public var id: UInt32 { windowID }
+
+    public var displayName: String {
+        if title.isEmpty {
+            return appName
+        }
+        return "\(appName) — \(title)"
+    }
+
+    public init(
+        windowID: UInt32,
+        title: String,
+        appName: String,
+        bundleIdentifier: String? = nil,
+        pid: Int32,
+        bounds: ScreenRect,
+        isOnScreen: Bool,
+        layer: Int = 0
+    ) {
+        self.windowID = windowID
+        self.title = title
+        self.appName = appName
+        self.bundleIdentifier = bundleIdentifier
+        self.pid = pid
+        self.bounds = bounds
+        self.isOnScreen = isOnScreen
+        self.layer = layer
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case windowID = "window_id"
+        case title
+        case appName = "app_name"
+        case bundleIdentifier = "bundle_identifier"
+        case pid
+        case bounds
+        case isOnScreen = "is_on_screen"
+        case layer
+    }
+}
+
 public struct NormalizedBox: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double
@@ -245,6 +296,7 @@ public struct CaptureMetadata: Codable, Equatable, Sendable {
     public var timestamp: String
     public var source: String
     public var region: CaptureRegion
+    public var windowInfo: WindowInfo?
     public var ocr: OCRMetadata?
     public var imageInfo: ImageInfo
     public var changeRatio: Double?
@@ -255,6 +307,7 @@ public struct CaptureMetadata: Codable, Equatable, Sendable {
         timestamp: String,
         source: String,
         region: CaptureRegion,
+        windowInfo: WindowInfo? = nil,
         ocr: OCRMetadata?,
         imageInfo: ImageInfo,
         changeRatio: Double? = nil,
@@ -264,6 +317,7 @@ public struct CaptureMetadata: Codable, Equatable, Sendable {
         self.timestamp = timestamp
         self.source = source
         self.region = region
+        self.windowInfo = windowInfo
         self.ocr = ocr
         self.imageInfo = imageInfo
         self.changeRatio = changeRatio
@@ -279,6 +333,7 @@ public struct CaptureMetadata: Codable, Equatable, Sendable {
             timestamp: timestamp,
             source: source,
             region: region,
+            windowInfo: windowInfo,
             ocr: adjustedOCR,
             imageInfo: adjustedImageInfo,
             changeRatio: changeRatio,
@@ -291,6 +346,7 @@ public struct CaptureMetadata: Codable, Equatable, Sendable {
         case timestamp
         case source
         case region
+        case windowInfo = "window_info"
         case ocr
         case imageInfo = "image_info"
         case changeRatio = "change_ratio"
@@ -342,7 +398,11 @@ public struct ServiceStatus: Codable, Sendable {
     public var mcpProtocolVersion: String
     public var httpEndpoint: String
     public var screenRecordingPermission: Bool
+    public var accessibilityPermission: Bool
+    public var mouseControlEnabled: Bool
+    public var captureMode: String
     public var selectedRegion: CaptureRegion?
+    public var selectedWindow: WindowInfo?
     public var recording: RecordingState
     public var displays: [DisplayInfo]
 
@@ -352,7 +412,11 @@ public struct ServiceStatus: Codable, Sendable {
         mcpProtocolVersion: String,
         httpEndpoint: String,
         screenRecordingPermission: Bool,
+        accessibilityPermission: Bool = false,
+        mouseControlEnabled: Bool = true,
+        captureMode: String = "none",
         selectedRegion: CaptureRegion?,
+        selectedWindow: WindowInfo? = nil,
         recording: RecordingState,
         displays: [DisplayInfo]
     ) {
@@ -361,7 +425,11 @@ public struct ServiceStatus: Codable, Sendable {
         self.mcpProtocolVersion = mcpProtocolVersion
         self.httpEndpoint = httpEndpoint
         self.screenRecordingPermission = screenRecordingPermission
+        self.accessibilityPermission = accessibilityPermission
+        self.mouseControlEnabled = mouseControlEnabled
+        self.captureMode = captureMode
         self.selectedRegion = selectedRegion
+        self.selectedWindow = selectedWindow
         self.recording = recording
         self.displays = displays
     }
@@ -372,7 +440,11 @@ public struct ServiceStatus: Codable, Sendable {
         case mcpProtocolVersion = "mcp_protocol_version"
         case httpEndpoint = "http_endpoint"
         case screenRecordingPermission = "screen_recording_permission"
+        case accessibilityPermission = "accessibility_permission"
+        case mouseControlEnabled = "mouse_control_enabled"
+        case captureMode = "capture_mode"
         case selectedRegion = "selected_region"
+        case selectedWindow = "selected_window"
         case recording
         case displays
     }
@@ -380,24 +452,34 @@ public struct ServiceStatus: Codable, Sendable {
 
 public enum EagleEyeError: LocalizedError, Sendable {
     case permissionDenied
+    case accessibilityPermissionDenied
+    case mouseControlDisabled
     case noRegionSelected
     case invalidRegion(String)
     case displayNotFound(UInt32)
+    case windowNotFound(UInt32)
     case captureFailed(String)
     case encodingFailed
     case ocrFailed(String)
     case invalidArgument(String)
+    case mouseActionFailed(String)
 
     public var errorDescription: String? {
         switch self {
         case .permissionDenied:
             return "Screen Recording permission is not granted. Open EagleEye and grant access in System Settings > Privacy & Security > Screen Recording."
+        case .accessibilityPermissionDenied:
+            return "Accessibility permission is not granted. Open EagleEye and grant access in System Settings > Privacy & Security > Accessibility to allow mouse control."
+        case .mouseControlDisabled:
+            return "Mouse control is currently disabled in the EagleEye menu bar app. Enable 'Allow Mouse Control' to accept mouse actions."
         case .noRegionSelected:
-            return "No screen region is selected yet. Use EagleEye's menu bar 'Select Region...' or call the set_region tool first."
+            return "No screen region or window is selected yet. Use EagleEye's menu bar ('Select Region…' or 'Select Window…') or call set_region / set_window first."
         case .invalidRegion(let reason):
             return "Invalid region: \(reason)"
         case .displayNotFound(let id):
             return "Display with ID \(id) was not found."
+        case .windowNotFound(let id):
+            return "Window with ID \(id) was not found or has been closed."
         case .captureFailed(let reason):
             return "Screen capture failed: \(reason)"
         case .encodingFailed:
@@ -406,6 +488,8 @@ public enum EagleEyeError: LocalizedError, Sendable {
             return "OCR failed: \(reason)"
         case .invalidArgument(let reason):
             return "Invalid argument: \(reason)"
+        case .mouseActionFailed(let reason):
+            return "Mouse action failed: \(reason)"
         }
     }
 }

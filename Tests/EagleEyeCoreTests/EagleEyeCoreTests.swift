@@ -99,6 +99,116 @@ final class EagleEyeCoreTests: XCTestCase {
         XCTAssertTrue(names.contains("start_recording"))
         XCTAssertTrue(names.contains("stop_recording"))
         XCTAssertTrue(names.contains("set_region"))
+        XCTAssertTrue(names.contains("list_windows"))
+        XCTAssertTrue(names.contains("set_window"))
+        XCTAssertTrue(names.contains("mouse_action"))
+        XCTAssertTrue(names.contains("keyboard_action"))
+    }
+
+    func testKeyboardHotkeyParsing() throws {
+        let parsed = try KeyboardControlService.parseHotkey("cmd+shift+p")
+        XCTAssertEqual(parsed.canonicalKey, "p")
+        XCTAssertEqual(parsed.keyCode, 35)
+        XCTAssertEqual(parsed.modifiers, [.command, .shift])
+
+        let ret = try KeyboardControlService.parseHotkey("return")
+        XCTAssertEqual(ret.keyCode, 36)
+        XCTAssertTrue(ret.modifiers.isEmpty)
+
+        let withExplicit = try KeyboardControlService.parseHotkey("ctrl+c", explicitModifiers: [.command])
+        XCTAssertEqual(withExplicit.modifiers, [.command, .control])
+
+        XCTAssertThrowsError(try KeyboardControlService.parseHotkey("bogus+a"))
+        XCTAssertThrowsError(try KeyboardControlService.parseHotkey("not_a_real_key"))
+    }
+
+    func testWindowSelectionUpdatesCaptureMode() async {
+        let controller = await MainActor.run { EagleEyeController(port: 47896) }
+        let win = WindowInfo(
+            windowID: 4242,
+            title: "Docs",
+            appName: "Safari",
+            bundleIdentifier: "com.apple.Safari",
+            pid: 999,
+            bounds: ScreenRect(x: 100, y: 80, width: 1024, height: 768),
+            isOnScreen: true,
+            layer: 0
+        )
+
+        await MainActor.run {
+            controller.setWindow(win)
+        }
+        let modeAfterWindow = await MainActor.run { controller.captureMode }
+        let selectedWin = await MainActor.run { controller.selectedWindow }
+        XCTAssertEqual(modeAfterWindow, "window")
+        XCTAssertEqual(selectedWin?.windowID, 4242)
+
+        await MainActor.run {
+            controller.clearRegion()
+        }
+        let modeAfterClear = await MainActor.run { controller.captureMode }
+        XCTAssertEqual(modeAfterClear, "none")
+    }
+
+    func testMouseCoordinateResolution() throws {
+        let region = CaptureRegion(
+            displayID: 2,
+            rect: ScreenRect(x: 100, y: 200, width: 400, height: 300),
+            scaleFactor: 2.0
+        )
+        let origin = CGPoint(x: 1440, y: 0)
+
+        let fromRegion = try MouseControlService.resolveGlobalPoint(
+            x: 50, y: 25, space: .region, region: region, displayOrigin: origin
+        )
+        XCTAssertEqual(fromRegion, CGPoint(x: 1590, y: 225))
+
+        let fromNormalized = try MouseControlService.resolveGlobalPoint(
+            x: 0.5, y: 0.5, space: .normalized, region: region, displayOrigin: origin
+        )
+        XCTAssertEqual(fromNormalized, CGPoint(x: 1740, y: 350))
+
+        let fromPixel = try MouseControlService.resolveGlobalPoint(
+            x: 200, y: 100, space: .pixel, region: region, displayOrigin: origin
+        )
+        XCTAssertEqual(fromPixel, CGPoint(x: 1640, y: 250))
+
+        let fromScreen = try MouseControlService.resolveGlobalPoint(
+            x: 12, y: 34, space: .screen, region: nil, displayOrigin: origin
+        )
+        XCTAssertEqual(fromScreen, CGPoint(x: 12, y: 34))
+
+        XCTAssertThrowsError(try MouseControlService.resolveGlobalPoint(
+            x: 450, y: 10, space: .region, region: region, displayOrigin: origin
+        ))
+        XCTAssertThrowsError(try MouseControlService.resolveGlobalPoint(
+            x: 1.2, y: 0.5, space: .normalized, region: region, displayOrigin: origin
+        ))
+    }
+
+    func testMouseActionDisabledReturnsError() async throws {
+        let controller = await MainActor.run {
+            let c = EagleEyeController(port: 47897)
+            c.mouseControlEnabled = false
+            return c
+        }
+        let handler = MCPToolHandler(controller: controller)
+        let resp = await handler.handle(request: JSONRPCRequest(
+            id: .integer(99),
+            method: "tools/call",
+            params: [
+                "name": .string("mouse_action"),
+                "arguments": .object([
+                    "action": .string("click"),
+                    "x": .number(10),
+                    "y": .number(10)
+                ])
+            ]
+        ))
+        let isError = resp?.result?.objectValue?["isError"]?.boolValue
+        XCTAssertEqual(isError, true)
+        let text = resp?.result?.objectValue?["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+        XCTAssertTrue(text.contains("disabled"), "Expected disabled message, got: \(text)")
     }
 
     func testMCPTwoSectionRecordedFramesPayload() async throws {

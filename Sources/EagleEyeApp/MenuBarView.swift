@@ -6,6 +6,9 @@ struct MenuBarView: View {
     @ObservedObject var controller: EagleEyeController
     let onSelectRegion: () -> Void
     @State private var copiedConfig = false
+    @State private var showWindowPicker = false
+    @State private var isLoadingWindows = false
+    @State private var onScreenOnly = false
     @State private var targetFPS: Double = EagleEyeConfig.defaultRecordingFPS
 
     var body: some View {
@@ -75,30 +78,56 @@ struct MenuBarView: View {
     }
 
     private var permissionSection: some View {
-        HStack {
-            Label(
-                controller.hasPermission ? "Screen Recording Allowed" : "Permission Required",
-                systemImage: controller.hasPermission ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
-            )
-            .font(.caption)
-            .foregroundStyle(controller.hasPermission ? .green : .orange)
-            Spacer()
-            if !controller.hasPermission {
-                Button("Grant…") {
-                    controller.requestPermission()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Label(
+                    controller.hasPermission ? "Screen Recording Allowed" : "Screen Recording Required",
+                    systemImage: controller.hasPermission ? "checkmark.shield.fill" : "exclamationmark.shield.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(controller.hasPermission ? .green : .orange)
+                Spacer()
+                if !controller.hasPermission {
+                    Button("Grant…") {
+                        controller.requestPermission()
+                    }
+                    .controlSize(.small)
                 }
-                .controlSize(.small)
             }
+            HStack {
+                Label(
+                    controller.hasAccessibilityPermission ? "Accessibility Allowed" : "Accessibility Required",
+                    systemImage: controller.hasAccessibilityPermission ? "cursorarrow.click.2" : "hand.raised.fill"
+                )
+                .font(.caption)
+                .foregroundStyle(controller.hasAccessibilityPermission ? .green : .orange)
+                Spacer()
+                if !controller.hasAccessibilityPermission {
+                    Button("Grant…") {
+                        controller.requestAccessibilityPermission()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            Toggle("Allow Mouse & Keyboard Control", isOn: $controller.mouseControlEnabled)
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.small)
         }
     }
 
     private var regionSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Screen Region")
+                Text("Capture Target")
                     .font(.caption.weight(.semibold))
                 Spacer()
-                if let region = controller.selectedRegion {
+                if let win = controller.selectedWindow {
+                    Label("Window", systemImage: "macwindow")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.blue)
+                        .help(win.displayName)
+                } else if let region = controller.selectedRegion {
                     Text("\(Int(region.rect.width))×\(Int(region.rect.height)) @ (\(Int(region.rect.x)), \(Int(region.rect.y)))")
                         .font(.caption2.monospaced())
                         .foregroundStyle(.secondary)
@@ -108,14 +137,35 @@ struct MenuBarView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            HStack(spacing: 8) {
+            if let win = controller.selectedWindow {
+                Text("\(win.displayName)  (\(Int(win.bounds.width))×\(Int(win.bounds.height)))")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text("Captures even when covered by other windows.")
+                    .font(.caption2)
+                    .foregroundStyle(.green)
+            }
+            HStack(spacing: 6) {
                 Button("Select Region…") {
+                    showWindowPicker = false
                     onSelectRegion()
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.small)
 
-                if controller.selectedRegion != nil {
+                Button(showWindowPicker ? "Hide Windows" : "Select Window…") {
+                    showWindowPicker.toggle()
+                    if showWindowPicker {
+                        reloadWindows()
+                    }
+                }
+                .controlSize(.small)
+                .disabled(!controller.hasPermission)
+            }
+            if controller.hasTarget {
+                HStack(spacing: 6) {
                     Button("Capture Now") {
                         Task {
                             try? await controller.captureOnce()
@@ -129,6 +179,99 @@ struct MenuBarView: View {
                     .controlSize(.small)
                 }
             }
+            if showWindowPicker {
+                windowPickerList
+            }
+        }
+    }
+
+    private var windowPickerList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("Open Windows (\(controller.availableWindows.count))")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Toggle("Visible only", isOn: $onScreenOnly)
+                    .font(.system(size: 10))
+                    .toggleStyle(.checkbox)
+                    .controlSize(.mini)
+                    .onChange(of: onScreenOnly) { _, _ in
+                        reloadWindows()
+                    }
+                Button("Refresh") {
+                    reloadWindows()
+                }
+                .buttonStyle(.borderless)
+                .font(.caption2)
+            }
+            if isLoadingWindows {
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Loading windows…")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 6)
+            } else if controller.availableWindows.isEmpty {
+                Text("No titled windows found.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .padding(.vertical, 4)
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(controller.availableWindows) { win in
+                            Button {
+                                controller.setWindow(win)
+                                showWindowPicker = false
+                            } label: {
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(win.displayName)
+                                            .font(.caption2.weight(controller.selectedWindow?.windowID == win.windowID ? .semibold : .regular))
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        Text("ID \(win.windowID) • \(Int(win.bounds.width))×\(Int(win.bounds.height))\(win.isOnScreen ? "" : " • off-screen")")
+                                            .font(.system(size: 10).monospaced())
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    if controller.selectedWindow?.windowID == win.windowID {
+                                        Image(systemName: "checkmark")
+                                            .font(.caption2)
+                                            .foregroundStyle(.blue)
+                                    }
+                                }
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 4)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(
+                                    controller.selectedWindow?.windowID == win.windowID
+                                        ? Color.accentColor.opacity(0.15)
+                                        : Color.secondary.opacity(0.06)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 5))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+                .frame(maxHeight: 200)
+            }
+        }
+        .padding(6)
+        .background(Color.secondary.opacity(0.06))
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+    }
+
+    private func reloadWindows() {
+        isLoadingWindows = true
+        let filterOnScreen = onScreenOnly
+        Task {
+            await controller.refreshWindows(onScreenOnly: filterOnScreen)
+            isLoadingWindows = false
         }
     }
 
@@ -163,7 +306,7 @@ struct MenuBarView: View {
                         }
                     }
                     .controlSize(.small)
-                    .disabled(controller.selectedRegion == nil || !controller.hasPermission)
+                    .disabled(!controller.hasTarget || !controller.hasPermission)
                 }
 
                 Stepper(value: $targetFPS, in: 0.2...5.0, step: 0.2) {
