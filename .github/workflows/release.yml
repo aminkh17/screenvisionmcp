@@ -37,11 +37,16 @@ jobs:
 
       - name: Import Apple Developer ID certificate (if configured)
         id: cert
-        if: ${{ secrets.APPLE_CERT_BASE64 != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
         env:
           APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
           APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
         run: |
+          if [[ -z "$APPLE_CERT_BASE64" || -z "$APPLE_SIGNING_IDENTITY" ]]; then
+            echo "No Apple Developer ID secrets configured; will use ad-hoc signing."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           KEYCHAIN_PATH="$RUNNER_TEMP/eagleeye-signing.keychain-db"
           KEYCHAIN_PASS="$(uuidgen)"
           CERT_PATH="$RUNNER_TEMP/devid.p12"
@@ -64,12 +69,16 @@ jobs:
           ./scripts/build-app.sh
 
       - name: Notarize & staple EagleEye.app (if Apple ID secrets configured)
-        if: ${{ steps.cert.outputs.signed == 'true' && secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        if: ${{ steps.cert.outputs.signed == 'true' }}
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
+          if [[ -z "$APPLE_ID" || -z "$APPLE_APP_PASSWORD" || -z "$APPLE_TEAM_ID" ]]; then
+            echo "Notarization secrets not configured; skipping notarytool."
+            exit 0
+          fi
           ditto -c -k --keepParent dist/EagleEye.app "$RUNNER_TEMP/EagleEye-notarize.zip"
           xcrun notarytool submit "$RUNNER_TEMP/EagleEye-notarize.zip" \
             --apple-id "$APPLE_ID" \
