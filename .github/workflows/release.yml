@@ -1,0 +1,203 @@
+name: Release macOS & Windows Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS (Universal)
+    runs-on: macos-15
+    env:
+      EAGLEEYE_UNIVERSAL: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Run Swift unit tests
+        run: swift test
+
+      - name: Import Apple Developer ID certificate (if configured)
+        id: cert
+        if: ${{ secrets.APPLE_CERT_BASE64 != '' && secrets.APPLE_SIGNING_IDENTITY != '' }}
+        env:
+          APPLE_CERT_BASE64: ${{ secrets.APPLE_CERT_BASE64 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN_PATH="$RUNNER_TEMP/eagleeye-signing.keychain-db"
+          KEYCHAIN_PASS="$(uuidgen)"
+          CERT_PATH="$RUNNER_TEMP/devid.p12"
+
+          echo -n "$APPLE_CERT_BASE64" | base64 --decode > "$CERT_PATH"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security import "$CERT_PATH" -P "$APPLE_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -k "$KEYCHAIN_PASS" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH" login.keychain-db
+
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build & sign EagleEye.app
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY || '-' }}
+        run: |
+          chmod +x scripts/build-app.sh
+          ./scripts/build-app.sh
+
+      - name: Notarize & staple EagleEye.app (if Apple ID secrets configured)
+        if: ${{ steps.cert.outputs.signed == 'true' && secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '' }}
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          ditto -c -k --keepParent dist/EagleEye.app "$RUNNER_TEMP/EagleEye-notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/EagleEye-notarize.zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait
+          xcrun stapler staple dist/EagleEye.app
+          spctl --assess --type exec --verbose=4 dist/EagleEye.app
+
+      - name: Package macOS zip
+        run: |
+          mkdir -p release-assets
+          ditto -c -k --keepParent dist/EagleEye.app "release-assets/EagleEye-${{ steps.meta.outputs.tag }}-macos-universal.zip"
+
+      - name: Clean up temporary keychain
+        if: always() && steps.cert.outputs.signed == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/eagleeye-signing.keychain-db" || true
+          rm -f "$RUNNER_TEMP/devid.p12" "$RUNNER_TEMP/EagleEye-notarize.zip"
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets/*.zip
+
+  build-windows:
+    name: Build Windows (x64 & ARM64)
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "workflow_dispatch") {
+            "tag=${{ inputs.tag }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          } else {
+            "tag=${{ github.ref_name }}" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          }
+
+      - name: Install Rust toolchain (x64 + ARM64 targets)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,aarch64-pc-windows-msvc
+
+      - name: Run Rust unit tests
+        run: cargo test --workspace
+
+      - name: Build & package Windows x64 and ARM64 zips
+        shell: pwsh
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          New-Item -ItemType Directory -Force -Path "release-assets" | Out-Null
+
+          foreach ($pair in @(
+            @{ target = "x86_64-pc-windows-msvc"; arch = "x64" },
+            @{ target = "aarch64-pc-windows-msvc"; arch = "arm64" }
+          )) {
+            $t = $pair.target
+            $arch = $pair.arch
+            Write-Host "Building $t ..."
+            cargo build --release --workspace --target $t
+
+            $stage = "stage-$arch"
+            Remove-Item -Recurse -Force $stage -ErrorAction SilentlyContinue
+            New-Item -ItemType Directory -Force -Path $stage | Out-Null
+            Copy-Item "target\$t\release\eagleeye.exe" "$stage\eagleeye.exe"
+            Copy-Item "target\$t\release\eagleeye-mcp.exe" "$stage\eagleeye-mcp.exe"
+            Copy-Item "..\LICENSE" "$stage\LICENSE"
+            Copy-Item "..\README.md" "$stage\README.md"
+
+            Compress-Archive -Path "$stage\*" -DestinationPath "release-assets\EagleEye-$tag-windows-$arch.zip" -Force
+          }
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: windows/release-assets/*.zip
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-macos, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve release tag
+        id: meta
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "tag=${{ inputs.tag }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd artifacts
+          sha256sum *.zip > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: EagleEye ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          body: |
+            ## Downloads
+
+            - **macOS (Universal — Apple Silicon & Intel)**: `EagleEye-${{ steps.meta.outputs.tag }}-macos-universal.zip` (contains `EagleEye.app` with bundled `eagleeye-mcp`)
+            - **Windows (x64)**: `EagleEye-${{ steps.meta.outputs.tag }}-windows-x64.zip` (`eagleeye.exe` + `eagleeye-mcp.exe`)
+            - **Windows (ARM64)**: `EagleEye-${{ steps.meta.outputs.tag }}-windows-arm64.zip` (`eagleeye.exe` + `eagleeye-mcp.exe`)
+            - **Checksums**: `SHA256SUMS.txt`
+
+            ### First-Launch Notes
+            - **macOS**: Move `EagleEye.app` to `/Applications` and launch. Grant **Screen Recording** (and **Accessibility** for mouse/keyboard control). If downloaded before notarization is configured, run `xattr -cr /Applications/EagleEye.app`.
+            - **Windows**: Extract and run `eagleeye.exe`. If Windows SmartScreen prompts, click **More info → Run anyway**.
+          files: |
+            artifacts/*.zip
+            artifacts/SHA256SUMS.txt

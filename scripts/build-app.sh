@@ -8,11 +8,20 @@ CONTENTS_DIR="$APP_BUNDLE/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
 
-echo "Building EagleEye release binaries..."
-cd "$ROOT_DIR"
-swift build -c release
+SIGN_IDENTITY="${APPLE_SIGNING_IDENTITY:--}"
+UNIVERSAL="${EAGLEEYE_UNIVERSAL:-0}"
 
-BIN_DIR="$(swift build -c release --show-bin-path)"
+cd "$ROOT_DIR"
+
+if [[ "$UNIVERSAL" == "1" ]]; then
+  echo "Building EagleEye universal release binaries (arm64 + x86_64)..."
+  swift build -c release --arch arm64 --arch x86_64
+  BIN_DIR="$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)"
+else
+  echo "Building EagleEye release binaries..."
+  swift build -c release
+  BIN_DIR="$(swift build -c release --show-bin-path)"
+fi
 
 echo "Packaging $APP_BUNDLE ..."
 rm -rf "$APP_BUNDLE"
@@ -23,8 +32,16 @@ cp "$BIN_DIR/EagleEyeApp" "$MACOS_DIR/EagleEyeApp"
 cp "$BIN_DIR/eagleeye-mcp" "$MACOS_DIR/eagleeye-mcp"
 chmod +x "$MACOS_DIR/EagleEyeApp" "$MACOS_DIR/eagleeye-mcp"
 
-echo "Ad-hoc signing $APP_BUNDLE ..."
-codesign --force --deep --sign - "$APP_BUNDLE"
+if [[ "$SIGN_IDENTITY" == "-" ]]; then
+  echo "Ad-hoc signing $APP_BUNDLE ..."
+  codesign --force --deep --sign - "$APP_BUNDLE"
+else
+  echo "Developer ID signing $APP_BUNDLE with hardened runtime..."
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MACOS_DIR/eagleeye-mcp"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$MACOS_DIR/EagleEyeApp"
+  codesign --force --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+  codesign --verify --deep --strict --verbose=2 "$APP_BUNDLE"
+fi
 
 echo "Done!"
 echo "  App bundle:    $APP_BUNDLE"

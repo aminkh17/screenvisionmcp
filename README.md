@@ -60,7 +60,7 @@ Keeping capture and permissions inside a single native desktop app means OS perm
 - **macOS 14.0 (Sonoma)** or newer (`ScreenCaptureKit`, `Vision`, `MenuBarExtra`)
 - **Swift 6.0+** (Xcode or Xcode Command Line Tools)
 
-### Windows (Rust)
+### Build from Source — Windows (Rust)
 - **Windows 10 / 11** (Per-Monitor V2 DPI aware, WinRT `Windows.Media.Ocr`, `PrintWindow`)
 - **Rust 1.80+** (`cargo`) + Windows OCR language pack installed (default on English Windows)
 
@@ -68,7 +68,14 @@ Keeping capture and permissions inside a single native desktop app means OS perm
 
 ## Quick Start
 
-### macOS
+### Download Prebuilt Binaries
+
+Grab the latest release from [GitHub Releases](https://github.com/aminkh17/screenvisionmcp/releases/latest):
+
+- **macOS (Apple Silicon & Intel)**: `EagleEye-<version>-macos-universal.zip` — unzip, move `EagleEye.app` to `/Applications`, and launch.
+- **Windows (x64 / ARM64)**: `EagleEye-<version>-windows-x64.zip` or `EagleEye-<version>-windows-arm64.zip` — unzip and run `eagleeye.exe`.
+
+### Build from Source — macOS
 
 ```bash
 git clone https://github.com/aminkh17/screenvisionmcp.git
@@ -85,7 +92,7 @@ Click the **eye icon** in the macOS menu bar:
 3. Click **Select Region…** (drag to pick a region) or **Select Window…** (occluded-safe window capture).
 4. *(Optional)* Start the rolling ring buffer if you want continuous background capture.
 
-### Windows (Rust)
+### Build from Source — Windows (Rust)
 
 ```powershell
 git clone https://github.com/aminkh17/screenvisionmcp.git
@@ -238,7 +245,7 @@ swift build
 swift test
 ```
 
-### Windows (Rust)
+### Build from Source — Windows (Rust)
 ```powershell
 cd windows
 cargo test --workspace
@@ -254,6 +261,19 @@ CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc \
 ```
 
 The test suites cover ring-buffer bounds/filtering, change-ratio computation, coordinate spaces, hotkey parsing, live Vision OCR (macOS), HTTP MCP round-trip, and two-section metadata vs. metadata+image response formatting.
+
+### Publishing a Release (GitHub Actions)
+
+Pushing a version tag (`git tag v0.1.0 && git push origin v0.1.0`) triggers [`.github/workflows/release.yml`](.github/workflows/release.yml), which automatically builds and attaches:
+- `EagleEye-<tag>-macos-universal.zip` (Apple Silicon + Intel)
+- `EagleEye-<tag>-windows-x64.zip` & `EagleEye-<tag>-windows-arm64.zip`
+- `SHA256SUMS.txt`
+
+To enable **Apple Developer ID signing & notarization** in CI, configure these repository secrets:
+- `APPLE_CERT_BASE64`, `APPLE_CERT_PASSWORD`, `APPLE_SIGNING_IDENTITY` (for Developer ID signing)
+- `APPLE_ID`, `APPLE_APP_PASSWORD`, `APPLE_TEAM_ID` (optional, for `notarytool` notarization & stapling)
+
+If those secrets are omitted, the workflow falls back cleanly to ad-hoc signing.
 
 ### Project Structure
 
