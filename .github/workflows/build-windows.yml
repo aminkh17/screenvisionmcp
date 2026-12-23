@@ -1,0 +1,40 @@
+name: Build & Test Windows (Rust)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
+  pull_request:
+    paths:
+      - "windows/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+jobs:
+  windows-build:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run cargo test
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        shell: pwsh
+        run: ./scripts/build-windows.ps1
+
+      - name: Upload Windows binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: eagleeye-windows-x64
+          path: |
+            windows/dist/eagleeye.exe
+            windows/dist/eagleeye-mcp.exe

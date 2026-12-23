@@ -1,0 +1,17 @@
+[package]
+name = "eagleeye-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "eagleeye"
+path = "src/main.rs"
+
+[dependencies]
+eagleeye-core = { path = "../eagleeye-core" }
+tokio.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
