@@ -17,7 +17,7 @@ permissions:
 jobs:
   build-macos:
     name: Build macOS (Universal)
-    runs-on: macos-15
+    runs-on: macos-latest
     env:
       EAGLEEYE_UNIVERSAL: "1"
     steps:

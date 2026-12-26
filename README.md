@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="Assets/eagleeye-icon-1024.png" width="112" height="112" alt="EagleEye App Icon" />
+</p>
+
 # EagleEye (Screen Vision MCP) [macOS & Windows]
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -162,6 +166,7 @@ Supported protocol versions: `2025-03-26`, `2024-11-05`.
 | Tool | Description |
 | --- | --- |
 | `get_status` | Permission state, selected region, recording state, displays, and MCP endpoint |
+| `get_usage_guide` | Built-in agent skill & efficiency guide (`topic`: `all`, `performance`, `coordinates`, `automation`, `workflows`) teaching OCR-first clicking, JPEG fallback, window locking, ring-buffer diff monitoring, and keyboard-driven workflows |
 | `list_displays` | Connected displays with `display_id`, bounds, pixel dimensions, and scale factor |
 | `list_windows` | Open application windows (`window_id`, `title`, `app_name`, `bounds`, `is_on_screen`) with optional `app_filter`, `on_screen_only`, `include_untitled` |
 | `set_window` | Select a specific window by `window_id` for occluded-safe capture (works even when covered by other windows) |
@@ -180,6 +185,7 @@ Supported protocol versions: `2025-03-26`, `2024-11-05`.
 | --- | --- |
 | `eagleeye://status` | Current permission, selected region, recording state, and display metadata (JSON) |
 | `eagleeye://latest/metadata` | Metadata and OCR text from the most recent captured frame (JSON) |
+| `eagleeye://guide` | Agent skill & efficiency guide (Markdown) |
 
 ### Two-Section Response Example (`capture_region`)
 

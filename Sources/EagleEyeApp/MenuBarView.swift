@@ -56,10 +56,17 @@ struct MenuBarView: View {
     }
 
     private var headerSection: some View {
-        HStack {
-            Image(systemName: controller.isRecording ? "record.circle.fill" : "eye.fill")
-                .foregroundStyle(controller.isRecording ? .red : .accentColor)
-                .font(.title3)
+        HStack(spacing: 10) {
+            if let appIcon = NSApp.applicationIconImage, !controller.isRecording {
+                Image(nsImage: appIcon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 28, height: 28)
+            } else {
+                Image(systemName: controller.isRecording ? "record.circle.fill" : "eye.fill")
+                    .foregroundStyle(controller.isRecording ? .red : .accentColor)
+                    .font(.title3)
+            }
             VStack(alignment: .leading, spacing: 1) {
                 Text("EagleEye MCP")
                     .font(.headline)

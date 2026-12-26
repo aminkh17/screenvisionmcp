@@ -28,9 +28,13 @@ rm -rf "$APP_BUNDLE"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 
 cp "$ROOT_DIR/Config/Info.plist" "$CONTENTS_DIR/Info.plist"
+if [[ -f "$ROOT_DIR/Assets/AppIcon.icns" ]]; then
+  cp "$ROOT_DIR/Assets/AppIcon.icns" "$RESOURCES_DIR/AppIcon.icns"
+fi
 cp "$BIN_DIR/EagleEyeApp" "$MACOS_DIR/EagleEyeApp"
 cp "$BIN_DIR/eagleeye-mcp" "$MACOS_DIR/eagleeye-mcp"
 chmod +x "$MACOS_DIR/EagleEyeApp" "$MACOS_DIR/eagleeye-mcp"
+touch "$APP_BUNDLE"
 
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
   echo "Ad-hoc signing $APP_BUNDLE ..."

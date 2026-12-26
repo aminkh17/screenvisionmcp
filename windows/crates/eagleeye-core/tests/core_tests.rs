@@ -346,6 +346,7 @@ async fn mcp_protocol_and_two_section_capture() {
         .collect();
     for expected in [
         "get_status",
+        "get_usage_guide",
         "list_displays",
         "list_windows",
         "set_window",
@@ -360,6 +361,39 @@ async fn mcp_protocol_and_two_section_capture() {
     ] {
         assert!(names.contains(&expected.to_string()), "missing {expected}");
     }
+
+    let guide = handler
+        .handle(JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(20)),
+            method: "tools/call".into(),
+            params: Some(json!({
+                "name": "get_usage_guide",
+                "arguments": { "topic": "performance" }
+            })),
+        })
+        .await
+        .unwrap();
+    let guide_res = guide.result.unwrap();
+    assert_eq!(guide_res["isError"], false);
+    let guide_text = guide_res["content"][0]["text"].as_str().unwrap();
+    assert!(guide_text.contains("include_ocr_blocks: true"));
+    assert!(guide_text.contains("only_changed: true"));
+
+    let guide_resource = handler
+        .handle(JsonRpcRequest {
+            jsonrpc: Some("2.0".into()),
+            id: Some(json!(21)),
+            method: "resources/read".into(),
+            params: Some(json!({ "uri": "eagleeye://guide" })),
+        })
+        .await
+        .unwrap();
+    let res_text = guide_resource.result.unwrap()["contents"][0]["text"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(res_text.contains("Reduce LLM Round-Trips"));
 
     // Select window 9001 and capture metadata-only vs metadata+image.
     let set_win = handler

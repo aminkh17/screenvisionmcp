@@ -51,7 +51,7 @@ public final class MCPToolHandler: Sendable {
                     "version": .string(EagleEyeConfig.serverVersion)
                 ]),
                 "instructions": .string(
-                    "EagleEye observes a user-selected screen region on macOS. Responses are structured into two sections: 'metadata' (JSON with OCR text, optional bounding boxes, region, timestamp, image_info, and recording state) and an optional image content block returned only when include_image/include_images is true."
+                    "EagleEye observes a user-selected screen region or window on macOS and can send mouse/keyboard actions. Call `get_usage_guide` (or read resource `eagleeye://guide`) for best practices on low-latency, token-efficient usage (OCR-first with bounding boxes, JPEG fallback, window locking, ring-buffer diff monitoring, and keyboard-driven round-trip reduction). Responses are structured into two sections: 'metadata' (JSON with OCR text, optional bounding boxes, region/window info, timestamp, image_info, and recording state) and an optional image content block returned only when include_image/include_images is true."
                 )
             ])
             return JSONRPCResponse(id: reqID, result: result)
@@ -83,6 +83,12 @@ public final class MCPToolHandler: Sendable {
                     "name": .string("Latest Capture Metadata"),
                     "description": .string("Metadata and OCR text from the most recent captured frame."),
                     "mimeType": .string("application/json")
+                ]),
+                .object([
+                    "uri": .string("eagleeye://guide"),
+                    "name": .string("EagleEye Agent Skill & Efficiency Guide"),
+                    "description": .string("Best practices for fast, token-efficient EagleEye usage (OCR-first clicking, JPEG fallback, occluded window locking, ring-buffer diff monitoring, and keyboard-driven automation)."),
+                    "mimeType": .string("text/markdown")
                 ])
             ]
             return JSONRPCResponse(id: reqID, result: .object(["resources": .array(resources)]))
@@ -130,6 +136,17 @@ public final class MCPToolHandler: Sendable {
                 ])
             ]))
 
+        case "eagleeye://guide":
+            return JSONRPCResponse(id: id, result: .object([
+                "contents": .array([
+                    .object([
+                        "uri": .string(uri),
+                        "mimeType": .string("text/markdown"),
+                        "text": .string(EagleEyeUsageGuide.render(topic: .all))
+                    ])
+                ])
+            ]))
+
         default:
             return JSONRPCResponse(id: id, error: JSONRPCError(code: -32002, message: "Resource not found: \(uri)"))
         }
@@ -141,6 +158,15 @@ public final class MCPToolHandler: Sendable {
             case "get_status":
                 let status = await controller.getStatus()
                 return okText(jsonString(status))
+
+            case "get_usage_guide":
+                let topicStr = arguments["topic"]?.stringValue?.lowercased() ?? "all"
+                guard let topic = UsageGuideTopic(rawValue: topicStr) else {
+                    throw EagleEyeError.invalidArgument(
+                        "topic must be one of: \(UsageGuideTopic.allCases.map(\.rawValue).joined(separator: ", "))."
+                    )
+                }
+                return okText(EagleEyeUsageGuide.render(topic: topic))
 
             case "list_displays":
                 let displays = try await controller.listDisplays()
@@ -496,6 +522,21 @@ public final class MCPToolHandler: Sendable {
                 "inputSchema": .object([
                     "type": .string("object"),
                     "properties": .object([:])
+                ])
+            ]),
+            .object([
+                "name": .string("get_usage_guide"),
+                "description": .string("Return the EagleEye agent skill & efficiency guide: how to minimize latency, tokens, and LLM round-trips (OCR+bounding boxes before images, JPEG fallback, window locking, ring-buffer diff monitoring, exact OCR-to-click coordinate math, and keyboard/CLI-bridge patterns). Call this once before starting a GUI automation session."),
+                "inputSchema": .object([
+                    "type": .string("object"),
+                    "properties": .object([
+                        "topic": .object([
+                            "type": .string("string"),
+                            "enum": .array(UsageGuideTopic.allCases.map { .string($0.rawValue) }),
+                            "default": .string("all"),
+                            "description": .string("Section to return: 'all', 'performance', 'coordinates', 'automation', or 'workflows'.")
+                        ])
+                    ])
                 ])
             ]),
             .object([

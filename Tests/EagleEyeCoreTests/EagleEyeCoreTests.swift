@@ -103,6 +103,33 @@ final class EagleEyeCoreTests: XCTestCase {
         XCTAssertTrue(names.contains("set_window"))
         XCTAssertTrue(names.contains("mouse_action"))
         XCTAssertTrue(names.contains("keyboard_action"))
+        XCTAssertTrue(names.contains("get_usage_guide"))
+    }
+
+    func testUsageGuideToolAndResource() async {
+        let controller = await MainActor.run { EagleEyeController(port: 47895) }
+        let handler = MCPToolHandler(controller: controller)
+
+        let toolResp = await handler.handle(request: JSONRPCRequest(
+            id: .integer(20),
+            method: "tools/call",
+            params: [
+                "name": .string("get_usage_guide"),
+                "arguments": .object(["topic": .string("performance")])
+            ]
+        ))
+        XCTAssertEqual(toolResp?.result?.objectValue?["isError"]?.boolValue, false)
+        let text = toolResp?.result?.objectValue?["content"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+        XCTAssertTrue(text.contains("include_ocr_blocks: true"))
+        XCTAssertTrue(text.contains("only_changed: true"))
+
+        let resResp = await handler.handle(request: JSONRPCRequest(
+            id: .integer(21),
+            method: "resources/read",
+            params: ["uri": .string("eagleeye://guide")]
+        ))
+        let resText = resResp?.result?.objectValue?["contents"]?.arrayValue?.first?.objectValue?["text"]?.stringValue ?? ""
+        XCTAssertTrue(resText.contains("Reduce LLM Round-Trips"))
     }
 
     func testKeyboardHotkeyParsing() throws {

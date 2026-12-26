@@ -4,6 +4,7 @@ pub mod config;
 pub mod controller;
 pub mod coords;
 pub mod error;
+pub mod guide;
 pub mod http_server;
 pub mod mcp;
 pub mod models;

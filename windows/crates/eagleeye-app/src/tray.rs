@@ -16,12 +16,15 @@ use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, LoadIconW, PostQuitMessage, RegisterClassW, SetForegroundWindow,
-    TrackPopupMenu, TranslateMessage, IDI_APPLICATION, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND,
-    WM_DESTROY, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
+    DestroyIcon, DestroyMenu, DispatchMessageW, GetCursorPos, GetMessageW, LoadIconW,
+    PostQuitMessage, RegisterClassW, SetForegroundWindow, TrackPopupMenu, TranslateMessage, HICON,
+    IDI_APPLICATION, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING,
+    MF_UNCHECKED, MSG, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_COMMAND, WM_DESTROY,
+    WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
 };
+
+const EMBEDDED_ICO: &[u8] = include_bytes!("../../../assets/eagleeye.ico");
 
 use crate::overlay;
 
@@ -87,13 +90,15 @@ pub fn run_tray_loop(controller: Arc<EagleEyeController>, rt: Arc<Runtime>) -> R
             });
         });
 
+        let custom_icon = load_embedded_tray_icon(32);
         let mut nid = NOTIFYICONDATAW::default();
         nid.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
         nid.hWnd = hwnd;
         nid.uID = TRAY_UID;
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_TRAYICON;
-        nid.hIcon = LoadIconW(None, IDI_APPLICATION).unwrap_or_default();
+        nid.hIcon = custom_icon
+            .unwrap_or_else(|| LoadIconW(None, IDI_APPLICATION).unwrap_or_default());
 
         let tip = format!("EagleEye MCP ({endpoint})");
         let tip_wide: Vec<u16> = tip.encode_utf16().collect();
@@ -109,6 +114,9 @@ pub fn run_tray_loop(controller: Arc<EagleEyeController>, rt: Arc<Runtime>) -> R
         }
 
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        if let Some(icon) = custom_icon {
+            let _ = DestroyIcon(icon);
+        }
         TRAY_STATE.with(|cell| {
             *cell.borrow_mut() = None;
         });
@@ -426,6 +434,47 @@ unsafe fn copy_text_to_clipboard(hwnd: HWND, text: &str) {
 
 fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+/// Extracts the best matching PNG icon entry from our embedded multi-size ICO and creates an HICON.
+unsafe fn load_embedded_tray_icon(desired_px: i32) -> Option<HICON> {
+    if EMBEDDED_ICO.len() < 6 {
+        return None;
+    }
+    let count = u16::from_le_bytes([EMBEDDED_ICO[4], EMBEDDED_ICO[5]]) as usize;
+    let mut best: Option<(i32, &[u8])> = None;
+
+    for i in 0..count {
+        let base = 6 + i * 16;
+        if base + 16 > EMBEDDED_ICO.len() {
+            break;
+        }
+        let raw_w = EMBEDDED_ICO[base];
+        let width = if raw_w == 0 { 256 } else { raw_w as i32 };
+        let size = u32::from_le_bytes([
+            EMBEDDED_ICO[base + 8],
+            EMBEDDED_ICO[base + 9],
+            EMBEDDED_ICO[base + 10],
+            EMBEDDED_ICO[base + 11],
+        ]) as usize;
+        let offset = u32::from_le_bytes([
+            EMBEDDED_ICO[base + 12],
+            EMBEDDED_ICO[base + 13],
+            EMBEDDED_ICO[base + 14],
+            EMBEDDED_ICO[base + 15],
+        ]) as usize;
+        if offset + size > EMBEDDED_ICO.len() {
+            continue;
+        }
+        let slice = &EMBEDDED_ICO[offset..offset + size];
+        let diff = (width - desired_px).abs();
+        if best.map(|(best_diff, _)| diff < best_diff).unwrap_or(true) {
+            best = Some((diff, slice));
+        }
+    }
+
+    let (_, bytes) = best?;
+    CreateIconFromResourceEx(bytes, true, 0x0003_0000, desired_px, desired_px, LR_DEFAULTCOLOR).ok()
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

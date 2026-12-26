@@ -11,6 +11,7 @@ use crate::config::{
 };
 use crate::controller::EagleEyeController;
 use crate::error::{EagleEyeError, Result};
+use crate::guide::{render_usage_guide, UsageGuideTopic};
 use crate::models::{
     CaptureMetadata, CaptureRegion, CapturedFrame, ImageFormat, KeyModifier, KeyboardActionRequest,
     KeyboardActionType, MouseActionRequest, MouseActionType, MouseButtonType, MouseCoordinateSpace,
@@ -124,7 +125,7 @@ impl McpToolHandler {
                             "name": SERVER_NAME,
                             "version": SERVER_VERSION
                         },
-                        "instructions": "EagleEye observes a user-selected screen region or window on Windows. Responses are structured into two sections: 'metadata' (JSON with on-device OCR text, optional bounding boxes, region/window info, timestamp, image_info, and recording state) and an optional image content block returned only when include_image/include_images is true."
+                        "instructions": "EagleEye observes a user-selected screen region or window on Windows and can send mouse/keyboard actions. Call `get_usage_guide` (or read resource `eagleeye://guide`) for best practices on low-latency, token-efficient usage (OCR-first with bounding boxes, JPEG fallback, window locking, ring-buffer diff monitoring, and keyboard-driven round-trip reduction). Responses are structured into two sections: 'metadata' (JSON with on-device OCR text, optional bounding boxes, region/window info, timestamp, image_info, and recording state) and an optional image content block returned only when include_image/include_images is true."
                     }),
                 ))
             }
@@ -164,6 +165,12 @@ impl McpToolHandler {
                             "name": "Latest Capture Metadata",
                             "description": "Metadata and OCR text from the most recent captured frame.",
                             "mimeType": "application/json"
+                        },
+                        {
+                            "uri": "eagleeye://guide",
+                            "name": "EagleEye Agent Skill & Efficiency Guide",
+                            "description": "Best practices for fast, token-efficient EagleEye usage (OCR-first clicking, JPEG fallback, occluded window locking, ring-buffer diff monitoring, and keyboard-driven automation).",
+                            "mimeType": "text/markdown"
                         }
                     ]
                 }),
@@ -213,6 +220,16 @@ impl McpToolHandler {
                     }),
                 )
             }
+            "eagleeye://guide" => JsonRpcResponse::ok(
+                id,
+                json!({
+                    "contents": [{
+                        "uri": uri,
+                        "mimeType": "text/markdown",
+                        "text": render_usage_guide(UsageGuideTopic::All)
+                    }]
+                }),
+            ),
             _ => JsonRpcResponse::err(id, -32002, format!("Resource not found: {uri}")),
         }
     }
@@ -229,6 +246,15 @@ impl McpToolHandler {
             "get_status" => {
                 let status = self.controller.get_status().await;
                 Ok(ok_text(pretty_json(&status)))
+            }
+
+            "get_usage_guide" => {
+                let topic_str = args
+                    .get("topic")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("all");
+                let topic = UsageGuideTopic::parse(topic_str)?;
+                Ok(ok_text(render_usage_guide(topic)))
             }
 
             "list_displays" => {
@@ -737,6 +763,21 @@ pub fn tool_definitions() -> Value {
             "name": "get_status",
             "description": "Get EagleEye status including platform, capture/input permissions, selected region/window, recording state, MCP endpoint, and connected displays.",
             "inputSchema": { "type": "object", "properties": {} }
+        },
+        {
+            "name": "get_usage_guide",
+            "description": "Return the EagleEye agent skill & efficiency guide: how to minimize latency, tokens, and LLM round-trips (OCR+bounding boxes before images, JPEG fallback, window locking, ring-buffer diff monitoring, exact OCR-to-click coordinate math, and keyboard/CLI-bridge patterns). Call this once before starting a GUI automation session.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "topic": {
+                        "type": "string",
+                        "enum": UsageGuideTopic::ALL,
+                        "default": "all",
+                        "description": "Section to return: 'all', 'performance', 'coordinates', 'automation', or 'workflows'."
+                    }
+                }
+            }
         },
         {
             "name": "list_displays",
